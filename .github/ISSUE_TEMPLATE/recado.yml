@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        O **título** da issue é o assunto do recado. Só vale para issue aberta pela conta domontecristo; de outra conta, nada acontece.
+        O **título** da issue é o assunto do recado. Só vale para issue aberta pelas contas domontecristo ou aloirr; de outra conta, nada acontece.
         Em até 3 min o recado chega à caixa do destino no PC (sincronização a cada 2 min).
   - type: dropdown
     id: para

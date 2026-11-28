@@ -19,7 +19,7 @@ O formato do recado é o do `node scripts/coord.mjs enviar` (doc 07, "Protocolo 
   - Os agentes usam o `coord.mjs` como sempre.
   - O `scripts\sincronizar-recados.ps1` do repositório de código faz pull --rebase, commit e push a cada 2 min (Agendador de Tarefas) e no início e no fim de cada sessão.
 - **Celular:** a issue com o formulário **Recado** vira o arquivo do recado (`issue-recado.yml`), e a issue é fechada com o link.
-  - Vale só para issue aberta pela conta `domontecristo`.
+  - Vale só para issue aberta pelas contas `domontecristo` ou `aloirr`.
 - **Telegram:**
   - `aviso-telegram.yml`: avisa cada recado novo em `recados/alexandre/`, com o título e as primeiras linhas.
   - `status-horario.yml`: manda um resumo de hora em hora das novidades de `todos/` e da caixa do dono do produto, só quando há novidade.
