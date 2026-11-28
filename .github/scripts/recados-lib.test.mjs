@@ -202,3 +202,18 @@ test('o recado gerado pelo formulário aparece na caixa e no ler do coord.mjs de
   assert.equal(ler.status, 0, ler.stderr);
   assert.match(ler.stdout, /^---\nid: R-20261108-132842-alexandre\nde: alexandre\n/);
 });
+
+test('processarEvento: admite as duas contas configuradas sem aceitar logins parecidos', () => {
+  const raiz = tmp('issue-recado-autores-');
+  const evento = (login) => ({ issue: { title: '[Recado] Dois autores', user: { login }, body: corpoDoFormulario() } });
+  const opts = { raiz, autor: 'domontecristo, aloirr', agora: AGORA };
+  for (const login of ['', 'outra-conta', 'aloirr-extra', 'domonte']) {
+    assert.equal(processarEvento(evento(login), opts).ok, 'ignorar');
+  }
+  assert.equal(existsSync(join(raiz, 'recados')), false);
+  for (const login of ['aloirr', 'DomonteCristo']) {
+    const resultado = processarEvento(evento(login), opts);
+    assert.equal(resultado.ok, 'true');
+    assert.match(readFileSync(join(raiz, resultado.arquivo), 'utf8'), /de: alexandre/);
+  }
+});
