@@ -1,0 +1,220 @@
+From 109c50b926c94769e88a855c899cf984d28efa13 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Wed, 2 Dec 2026 08:06:03 -0400
+Subject: [PATCH] =?UTF-8?q?T-0213:=20abrir=20endere=C3=A7o=20cadastral=20e?=
+ =?UTF-8?q?=20locais=20de=20entrega=20pela=20lista=20de=20clientes?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Agente: modulo-core
+---
+ .../clientes/clientes-da-carteira.tsx         | 112 ++++++++++++++++++
+ .../web/components/clientes/clientes-page.tsx |  33 ++++--
+ 2 files changed, 137 insertions(+), 8 deletions(-)
+ create mode 100644 modules/core/web/components/clientes/clientes-da-carteira.tsx
+
+diff --git a/modules/core/web/components/clientes/clientes-da-carteira.tsx b/modules/core/web/components/clientes/clientes-da-carteira.tsx
+new file mode 100644
+index 00000000..2a3cb22c
+--- /dev/null
++++ b/modules/core/web/components/clientes/clientes-da-carteira.tsx
+@@ -0,0 +1,112 @@
++'use client';
++
++import Link from 'next/link';
++import { useMemo, useRef, useState } from 'react';
++import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
++import { api, errorMessage, useSession } from '@macuxi/platform-sdk/web';
++import { Button, ErrorBlock, JanelaCadastro, LoadingBlock, Panel, TabelaDados } from '@macuxi/ui/web';
++import { Cliente360Schema, ClienteListaRespostaSchema, listarEnderecosDoCliente, resumoDoEndereco, type Cliente360, type ClienteListaItem } from '../../../contracts';
++import { CodigosDoCliente } from '../codigos-cliente';
++
++const nome = (cliente: ClienteListaItem) => cliente.nome_fantasia || cliente.razao_social;
++const municipio = (cliente: ClienteListaItem) => [cliente.cidade, cliente.uf].filter(Boolean).join(' / ');
++const tipos = { principal: 'Principal', entrega: 'Entrega', cobranca: 'Cobrança' } as const;
++
++function Localizacao({ latitude, longitude }: { latitude: string | number | null; longitude: string | number | null }) {
++  return <dl className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
++    <div><dt className="font-semibold">Latitude</dt><dd>{latitude ?? 'Não informada'}</dd></div>
++    <div><dt className="font-semibold">Longitude</dt><dd>{longitude ?? 'Não informada'}</dd></div>
++  </dl>;
++}
++
++export function EnderecosDoCadastro({ dados }: { dados: Cliente360 }) {
++  const { cliente } = dados;
++  const linhas = listarEnderecosDoCliente(dados.enderecos ?? [], cliente.id);
++  const principal = resumoDoEndereco({ ...cliente, logradouro: cliente.logradouro ?? '', cidade: cliente.cidade ?? '', uf: cliente.uf ?? '', complemento: null });
++  return <div className="flex flex-col gap-4">
++    <Panel title="Endereço cadastral">
++      <p>{principal || 'Endereço cadastral não informado.'}</p>
++      <Localizacao latitude={cliente.latitude} longitude={cliente.longitude} />
++    </Panel>
++    <Panel title="Endereços vinculados">
++      {cliente.external_id && <p className="mb-3 text-sm text-ink-2">Os endereços integrados são alterados no ERP.</p>}
++      {linhas.length === 0 && <p>Nenhum endereço vinculado.</p>}
++      <ul className="flex flex-col gap-4">
++        {linhas.map(linha => <li key={linha.id} data-testid={`clientes.endereco.${linha.id}`}>
++          <h3 className="font-semibold">{[tipos[linha.tipo], linha.descricao, linha.padrao ? 'Padrão de entrega' : null].filter(Boolean).join(' · ')}</h3>
++          <p>{linha.resumo}</p>
++          <Localizacao latitude={linha.latitude} longitude={linha.longitude} />
++        </li>)}
++      </ul>
++    </Panel>
++  </div>;
++}
++
++function JanelaDoCliente({ id, escopo, fechar }: { id: string; escopo: string; fechar: () => void }) {
++  const detalhe = useQuery({
++    queryKey: ['core', 'clientes', 'janela', escopo, id],
++    gcTime: 0,
++    queryFn: async ({ signal }) => Cliente360Schema.parse(await api<unknown>(`/core/clientes/${id}`, { signal })),
++  });
++  const cliente = detalhe.data?.cliente;
++  return <JanelaCadastro open titulo="Editar cliente" tamanho="grande" somenteLeitura aoSalvar={fechar} onClose={fechar}
++    subtitulo={cliente?.nome_fantasia || cliente?.razao_social} testId="clientes.integrado.janela">
++    {detalhe.isPending && <LoadingBlock label="Carregando o cliente…" />}
++    {detalhe.isError && <ErrorBlock message={errorMessage(detalhe.error)} onRetry={() => void detalhe.refetch()} />}
++    {detalhe.isSuccess && <div className="flex flex-col gap-4">
++      <CodigosDoCliente cliente={detalhe.data.cliente} forma="linha" />
++      <EnderecosDoCadastro dados={detalhe.data} />
++      <Link className="font-semibold text-accent-ink underline" href={`/cliente?id=${id}`}>Abrir ficha, filial e pagamento</Link>
++    </div>}
++  </JanelaCadastro>;
++}
++
++export function ClientesDaCarteira() {
++  const sessao = useSession<{ id: string }>();
++  // Cada sessão tem um espaço de cache opaco. A credencial não vai à chave nem ao log.
++  const credencial = sessao.token;
++  const escopo = useMemo(() => credencial ? crypto.randomUUID() : null, [credencial]);
++  if (!escopo) return <LoadingBlock label="Aguardando a sessão…" />;
++  return <ListaDaSessao key={sessao.user?.id} escopo={escopo} />;
++}
++
++function ListaDaSessao({ escopo }: { escopo: string }) {
++  const [texto, setTexto] = useState('');
++  const [busca, setBusca] = useState('');
++  const [id, setId] = useState<string | null>(null);
++  const origem = useRef<HTMLButtonElement | null>(null);
++  const lista = useInfiniteQuery({
++    queryKey: ['core', 'clientes', 'cadastro', escopo, busca],
++    gcTime: 0,
++    initialPageParam: '',
++    queryFn: async ({ pageParam, signal }) => ClienteListaRespostaSchema.parse(await api<unknown>('/core/clientes', {
++      query: { q: busca, limite: 50, ...(pageParam ? { cursor: pageParam } : {}) }, signal,
++    })),
++    getNextPageParam: pagina => pagina.proximo_cursor ?? undefined,
++  });
++  const itens = lista.data?.pages.flatMap(pagina => pagina.itens) ?? [];
++  return <div className="flex flex-col gap-4">
++    <form className="flex flex-wrap items-end gap-2" onSubmit={evento => { evento.preventDefault(); setBusca(texto.trim()); }}>
++      <label className="grid gap-1">Buscar cliente<input className="rounded border border-line px-3 py-2" value={texto} onChange={e => setTexto(e.target.value)} /></label>
++      <Button type="submit">Buscar</Button>
++    </form>
++    {lista.isPending && <LoadingBlock label="Carregando os clientes…" />}
++    {lista.isError && <ErrorBlock message={errorMessage(lista.error)} onRetry={() => void lista.refetch()} />}
++    {lista.isSuccess && itens.length === 0 && <p>Nenhum cliente encontrado na carteira.</p>}
++    {lista.isSuccess && itens.length > 0 && <TabelaDados<ClienteListaItem>
++      rotulo="Clientes" testId="clientes.lista" linhas={itens} chave={cliente => cliente.id}
++      colunas={[
++        { id: 'nome', titulo: 'Cliente', celula: nome, texto: nome },
++        { id: 'codigos', titulo: 'Identificação', celula: cliente => <CodigosDoCliente cliente={cliente} forma="empilhado" /> },
++        { id: 'cidade', titulo: 'Cidade/UF', celula: municipio },
++      ]}
++      resumo={cliente => <CodigosDoCliente cliente={cliente} forma="linha" depois={municipio(cliente)} />}
++      acaoPrincipal={cliente => ({ id: 'editar', rotulo: 'Editar', aoEscolher: () => {
++        origem.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
++        setId(cliente.id);
++      } })}
++    />}
++    {lista.hasNextPage && <Button disabled={lista.isFetchingNextPage} onClick={() => void lista.fetchNextPage()}>Carregar mais</Button>}
++    {id && <JanelaDoCliente id={id} escopo={escopo} fechar={() => { setId(null); requestAnimationFrame(() => origem.current?.focus()); }} />}
++  </div>;
++}
+diff --git a/modules/core/web/components/clientes/clientes-page.tsx b/modules/core/web/components/clientes/clientes-page.tsx
+index b67f784b..5483a3e5 100644
+--- a/modules/core/web/components/clientes/clientes-page.tsx
++++ b/modules/core/web/components/clientes/clientes-page.tsx
+@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+ import { useQuery, useQueryClient } from '@tanstack/react-query';
+ import { usePode } from '@macuxi/platform-sdk/react';
+ import { Abas, LoadingBlock, PageHeader, PainelAba, RodapeCadastro, type AcaoDoMenu } from '@macuxi/ui/web';
++import { ClientesDaCarteira } from './clientes-da-carteira';
+ import { FarolConteudo } from '../farol/farol-page';
+ import { CHAVE_RECUSADOS, criarApiRecusados } from '../pre-cadastro/api';
+ import { JanelaPreCadastro } from '../pre-cadastro/janela-pre-cadastro';
+@@ -13,11 +14,11 @@ import { ABA_PRE_CADASTROS, contadorDaAba, filtrosRecusadosDaUrl } from '../../l
+ import { janelaDaUrl, LIMPAR_JANELA } from '../../lib/pre-cadastro-janela';
+ import { useMe } from '../../lib/queries';
+ 
+-type AbaClientes = 'farol' | typeof ABA_PRE_CADASTROS;
++type AbaClientes = 'lista' | 'farol' | typeof ABA_PRE_CADASTROS;
+ 
+ /**
+- * Cadastros › Clientes (v1.0.30; spec `bko-pre-cadastros-recusados.md` §1): abas Farol | Pré-cadastros recusados. A aba dos recusados
+- * só existe com `cliente.pre_cadastro_recusados`; sem ela, a página é só o Farol, sem barra de abas, e `?aba=pre-cadastros` cai no Farol.
++ * Cadastros › Clientes (v1.0.30; spec `bko-pre-cadastros-recusados.md` §1): abas Lista | Farol | Pré-cadastros recusados. A aba dos recusados
++ * só existe com `cliente.pre_cadastro_recusados`; sem ela, `?aba=pre-cadastros` cai no Farol.
+  * O número da aba é o dos pré-cadastros na situação Recusado.
+  * T-0213 (padrão de cadastro do BKO): rodapé fixo com "+ Novo" (pré-cadastro pelo BKO, `cliente.pre_cadastrar`) e a janela do pré-cadastro
+  * por `?novo=1` e `?editar=<id>`; o "Editar" fica na linha do recusado. Sem Duplicar (CPF/CNPJ único).
+@@ -32,7 +33,11 @@ function ClientesConteudo() {
+   const fuso = useMe().data.tenant.timezone;
+   const podeNovo = usePode('cliente.pre_cadastrar');
+   const podeCorrigir = usePode('cliente.pre_cadastro_corrigir');
+-  const aba: AbaClientes = podeRecusados && params.get('aba') === ABA_PRE_CADASTROS ? ABA_PRE_CADASTROS : 'farol';
++  const abaDaUrl = params.get('aba');
++  const filtroFarol = ['mes', 'equipe', 'vendedor', 'cor', 'q'].some(chave => params.has(chave));
++  let aba: AbaClientes = 'lista';
++  if (abaDaUrl === 'farol' || (!abaDaUrl && filtroFarol)) aba = 'farol';
++  if (abaDaUrl === ABA_PRE_CADASTROS) aba = podeRecusados ? ABA_PRE_CADASTROS : 'farol';
+   const contador = useQuery({
+     queryKey: [...CHAVE_RECUSADOS, 'contador'],
+     queryFn: ({ signal }) => api.listar({ situacao: 'recusado', limite: 200 }, signal),
+@@ -49,19 +54,20 @@ function ClientesConteudo() {
+     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+   };
+ 
+-  const abas = podeRecusados ? (
++  const abas = (
+     <Abas<AbaClientes>
+       idBase="clientes"
+       rotulo="Clientes"
+       abas={[
++        { id: 'lista', rotulo: 'Lista' },
+         { id: 'farol', rotulo: 'Farol' },
+-        { id: ABA_PRE_CADASTROS, rotulo: 'Pré-cadastros recusados', contador: contadorDaAba(contador.data), testid: 'core.pre_cadastros.aba' },
++        ...(podeRecusados ? [{ id: ABA_PRE_CADASTROS, rotulo: 'Pré-cadastros recusados', contador: contadorDaAba(contador.data), testid: 'core.pre_cadastros.aba' } as const] : []),
+       ]}
+       valor={aba}
+-      onChange={(a) => router.replace(a === ABA_PRE_CADASTROS ? `${pathname}?aba=${ABA_PRE_CADASTROS}` : pathname, { scroll: false })}
++      onChange={(a) => router.replace(a === 'lista' ? pathname : `${pathname}?aba=${a}`, { scroll: false })}
+       testid="clientes.abas"
+     />
+-  ) : null;
++  );
+ 
+   // a correção lê o pré-cadastro (`cliente.pre_cadastro_recusados`) e reenvia (`cliente.pre_cadastro_corrigir`); a API revalida
+   const janela = janelaDaUrl(params, { podeNovo, podeEditar: podeCorrigir && podeRecusados });
+@@ -70,6 +76,17 @@ function ClientesConteudo() {
+   const rodapeCom = (acoesDaPagina: AcaoDoMenu[]) => <RodapeCadastro acoes={acoesDaPagina} novo={podeNovo ? { aoClicar: () => mudar({ novo: '1', editar: null }), testId: 'clientes.novo' } : undefined} testId="clientes.rodape" />;
+   const janelaAberta = janela && <JanelaPreCadastro key={janela.tipo === 'editar' ? janela.id : 'novo'} modo={janela} api={api} fuso={fuso} aoFechar={() => mudar(LIMPAR_JANELA)} />;
+ 
++  if (aba === 'lista') {
++    return <>
++      <div className="flex w-full max-w-[1280px] flex-col gap-5">
++        <PageHeader title="Clientes" />
++        {abas}
++        <PainelAba idBase="clientes" id="lista" ativo><ClientesDaCarteira /></PainelAba>
++      </div>
++      {rodapeCom([])}
++      {janelaAberta}
++    </>;
++  }
+   if (aba === 'farol') {
+     return (
+       <>
+-- 
+2.56.1
+
